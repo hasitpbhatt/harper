@@ -130,3 +130,89 @@ fn coloured_output_matches_uncoloured_width() {
         widest(&coloured)
     );
 }
+
+/// Lint a file written to a temporary directory and return the rendered advice.
+fn advice_for_source(name: &str, source: &str) -> String {
+    advice_for_source_with(name, source, &[])
+}
+
+fn advice_for_source_with(name: &str, source: &str, extra: &[&str]) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    std::fs::write(&path, source).unwrap();
+    let output = harper_cli()
+        .args(["--no-color", "lint"])
+        .args(extra)
+        .arg(path.to_str().unwrap())
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Tabs before a lint take a tab stop each, but used to be budgeted as one character each, so a
+/// run of tabs in the leading context pushed the label past the terminal.
+#[test]
+fn tabbed_leading_context_fits_a_standard_terminal() {
+    let stdout = advice_for_source_with(
+        "tabs.md",
+        &format!(
+            "{}\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t an test {}\n",
+            "word ".repeat(80),
+            "tail ".repeat(20)
+        ),
+        &["--only", "AnA"],
+    );
+    let widest = widest(&stdout);
+    assert!(
+        widest <= 120,
+        "widest line is {widest} columns, want <= 120:\n{stdout}"
+    );
+}
+
+/// Wide characters take two cells, so a leading context measured in characters undercounts
+/// them and the label lands past the terminal.
+#[test]
+fn wide_characters_fit_a_standard_terminal() {
+    let stdout = advice_for_source("wide.md", &format!("{} recieve\n", "漢字".repeat(100)));
+    let widest = widest(&stdout);
+    assert!(
+        widest <= 120,
+        "widest line is {widest} columns, want <= 120:\n{stdout}"
+    );
+}
+
+/// Ariadne ends a line at a carriage return too. Indexing only `\n` made a CR-separated file look
+/// like one line, so every lint was windowed and the headers printed the wrong line number.
+#[test]
+fn carriage_returns_keep_window_headers_accurate() {
+    let long_line = "so um yeah I was like you know talking to my favourite neighbour about the \
+                     colour of the theatre and he said it was definately a wierd shade of grey";
+    let source = format!("{}{long_line}\r", "This is an test.\r".repeat(4));
+    let stdout = advice_for_source("cr.md", &source);
+
+    // The long line is the fifth one, and ariadne numbers lines by every separator it splits on.
+    assert!(
+        stdout.contains("cr.md#") && stdout.contains(":5:"),
+        "windowed snippets should be on line 5:\n{stdout}"
+    );
+    let widest = widest(&stdout);
+    assert!(
+        widest <= 120,
+        "widest line is {widest} columns, want <= 120:\n{stdout}"
+    );
+}
+
+/// The windowing threshold compares the source against the terminal *minus the gutter*: a line
+/// that fits the terminal on its own still overflows once its line number is drawn.
+#[test]
+fn a_line_as_wide_as_the_terminal_is_windowed() {
+    // 118 columns of source, so the 5-column gutter would push the row to 123.
+    let line = format!("{} an test\n", "word ".repeat(22));
+    assert_eq!(line.trim_end().chars().count(), 118);
+    let stdout = advice_for_source("edge.md", &line);
+    let widest = widest(&stdout);
+    assert!(
+        widest <= 120,
+        "widest line is {widest} columns, want <= 120:\n{stdout}"
+    );
+}
