@@ -69,6 +69,11 @@ pub fn print_ariadne_report(
     for (rule_name, lints) in named_lints {
         for lint in lints {
             let (r, g, b) = rgb_for_lint_kind(Some(&lint.lint_kind));
+            // Width is measured on the plain text: colour escapes print as nothing.
+            let plain_message = format!(
+                "[{}::{}] (pri {}): {}",
+                lint.lint_kind, rule_name, lint.priority, lint.message
+            );
             let message = format!(
                 "{} {}: {}",
                 format_args!("[{}::{}]", lint.lint_kind, rule_name)
@@ -82,7 +87,12 @@ pub fn print_ariadne_report(
             );
 
             let span = source_lines.clamp_to_line(source_chars, &lint.span);
-            let label = match source_lines.window_for_lint(source_chars, &span, &input_identifier) {
+            let label = match source_lines.window_for_lint(
+                source_chars,
+                &span,
+                &input_identifier,
+                plain_message.chars().count(),
+            ) {
                 Some(window) => {
                     let id = sources.insert_unique(window.id, window.text);
                     // Keep windowed snippets after the ones rendered from the full source.
